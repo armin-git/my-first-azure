@@ -48,9 +48,9 @@ def _require_auth(admin_only: bool = False) -> Callable[..., Any]:
         def wrapper(*args: Any, **kwargs: Any) -> Any:
             user = session.get("user")
             if not user:
-                return jsonify({"ok": False, "error": "ابتدا وارد حساب کاربری شوید."}), 401
+                return jsonify({"ok": False, "error": "Please sign in first."}), 401
             if admin_only and user.get("role") != "admin":
-                return jsonify({"ok": False, "error": "دسترسی فقط برای ادمین مجاز است."}), 403
+                return jsonify({"ok": False, "error": "Admin access required."}), 403
             return fn(*args, **kwargs)
         return wrapper
     return decorator

@@ -122,11 +122,11 @@ def register_user(
     """Register a new user in Neon (status=pending) and log to Aiven + Redis trace."""
     clean_email = email.strip().lower()
     if not _EMAIL_RE.match(clean_email):
-        return False, "فرمت ایمیل معتبر نیست.", None
+        return False, "Invalid email format.", None
     if len(password) < 6:
-        return False, "رمز عبور باید حداقل ۶ کاراکتر باشد.", None
+        return False, "Password must be at least 6 characters.", None
     if password != confirm_password:
-        return False, "رمز عبور و تکرار آن یکسان نیستند.", None
+        return False, "Password and confirmation do not match.", None
 
     ensure_chat_schema(settings)
 
@@ -135,7 +135,7 @@ def register_user(
         with conn.cursor() as cur:
             cur.execute("SELECT id FROM chat_users WHERE email = %s;", (clean_email,))
             if cur.fetchone() is not None:
-                return False, "این ایمیل قبلاً ثبت‌نام کرده است.", None
+                return False, "This email is already registered.", None
             cur.execute(
                 """
                 INSERT INTO chat_users (email, password_hash, role, status)
@@ -159,7 +159,7 @@ def register_user(
         ],
     }
     _push_trace_to_redis(settings, trace_entry)
-    return True, "ثبت‌نام انجام شد! منتظر تأیید ادمین بمانید.", trace_entry
+    return True, "Registration complete! Waiting for admin approval.", trace_entry
 
 
 def authenticate_user(
@@ -178,15 +178,15 @@ def authenticate_user(
             row = cur.fetchone()
 
     if row is None or not check_password_hash(row[1], password):
-        return False, "ایمیل یا رمز عبور اشتباه است.", None
+        return False, "Invalid email or password.", None
 
     user_email, _pw_hash, role, status = row
     if status == "pending":
-        return False, "حساب شما هنوز توسط ادمین تأیید نشده است.", None
+        return False, "Your account is still pending admin approval.", None
     if status == "rejected":
-        return False, "درخواست عضویت شما توسط ادمین رد شده است.", None
+        return False, "Your registration request was rejected by the admin.", None
 
-    return True, "ورود موفق.", {"email": user_email, "role": role}
+    return True, "Login successful.", {"email": user_email, "role": role}
 
 
 def list_users(settings: StackSettings) -> list[dict[str, Any]]:
@@ -219,7 +219,7 @@ def set_user_status(
 ) -> tuple[bool, str, dict[str, Any] | None]:
     """Approve or reject a user in Neon Postgres and log the decision to Aiven + Redis."""
     if new_status not in ("approved", "rejected"):
-        return False, "وضعیت نامعتبر است.", None
+        return False, "Invalid status.", None
     ensure_chat_schema(settings)
 
     t0 = time.perf_counter()
@@ -239,7 +239,7 @@ def set_user_status(
     neon_ms = round((time.perf_counter() - t0) * 1000.0, 1)
 
     if row is None:
-        return False, "کاربر پیدا نشد یا قابل تغییر نیست.", None
+        return False, "User not found or cannot be modified.", None
 
     target_email = row[0]
     aiven_ms = _record_aiven_audit(
@@ -255,7 +255,7 @@ def set_user_status(
         ],
     }
     _push_trace_to_redis(settings, trace_entry)
-    return True, f"کاربر {target_email} به وضعیت {new_status} تغییر یافت.", trace_entry
+    return True, f"User {target_email} updated to {new_status}.", trace_entry
 
 
 def send_chat_message(
@@ -264,9 +264,9 @@ def send_chat_message(
     """Send a chat message through all 4 services and return the live step-by-step trace."""
     clean_body = body.strip()
     if not clean_body:
-        return False, "متن پیام نمی‌تواند خالی باشد.", None
+        return False, "Message cannot be empty.", None
     if len(clean_body) > 1000:
-        return False, "پیام نباید بیشتر از ۱۰۰۰ کاراکتر باشد.", None
+        return False, "Message cannot exceed 1000 characters.", None
 
     ensure_chat_schema(settings)
     ts = _now_iso()
@@ -351,7 +351,7 @@ def send_chat_message(
         step5_ms = round((time.perf_counter() - t5) * 1000.0, 1)
         trace_entry["steps"][4]["ms"] = step5_ms
 
-        return True, "پیام ارسال شد.", {"message": message_obj, "trace": trace_entry}
+        return True, "Message sent.", {"message": message_obj, "trace": trace_entry}
     finally:
         redis_client.close()
 

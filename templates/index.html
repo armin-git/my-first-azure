@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="fa" dir="rtl">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>چت‌روم ابری ۴ سرویسه (Azure F1)</title>
+  <title>Cloud Stack 4-Service Chat (Azure F1)</title>
   <style>
     :root {
       --bg: #0b1120;
@@ -19,10 +19,10 @@
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      font-family: Tahoma, system-ui, sans-serif;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
       background: var(--bg);
       color: var(--text);
-      line-height: 1.7;
+      line-height: 1.55;
     }
     .container { max-width: 1120px; margin: 1.25rem auto; padding: 0 1rem; }
     .topbar {
@@ -64,7 +64,7 @@
     }
     .msg-item {
       padding: 0.5rem 0.7rem; border-radius: 8px; background: #162038;
-      margin-bottom: 0.5rem; border-right: 3px solid var(--accent);
+      margin-bottom: 0.5rem; border-left: 3px solid var(--accent);
     }
     .msg-meta { font-size: 0.75rem; color: var(--muted); display: flex; justify-content: space-between; }
     .send-row { display: flex; gap: 0.5rem; }
@@ -89,8 +89,8 @@
     .alert.ok { border-color: var(--ok); color: #86efac; }
     .alert.err { border-color: var(--err); color: #fca5a5; }
     table { width: 100%; border-collapse: collapse; font-size: 0.83rem; }
-    th, td { text-align: right; padding: 0.45rem; border-bottom: 1px solid var(--border); }
-    .ltr { direction: ltr; unicode-bidi: embed; font-family: monospace; }
+    th, td { text-align: left; padding: 0.45rem; border-bottom: 1px solid var(--border); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     .hidden { display: none; }
     .muted { color: var(--muted); font-size: 0.82rem; }
   </style>
@@ -99,77 +99,75 @@
   <div class="container">
     <div class="topbar">
       <div>
-        <h1>چت‌روم ابری ۴ سرویسه (Azure Free F1)</h1>
+        <h1>Cloud Stack 4-Service Chat (Azure Free F1)</h1>
         <div class="muted">Upstash Redis + CloudAMQP RabbitMQ + Neon Postgres + Aiven Postgres</div>
       </div>
       <div id="userControls" class="hidden">
         <span id="userLabel" class="badge"></span>
-        <button class="secondary" onclick="logout()">خروج</button>
+        <button class="secondary" onclick="logout()">Sign Out</button>
       </div>
     </div>
 
     {% if config_error %}
-      <div class="alert err">خطای تنظیمات سرور: <span class="ltr">{{ config_error }}</span></div>
+      <div class="alert err">Server configuration error: <span class="mono">{{ config_error }}</span></div>
     {% endif %}
 
-    <!-- بخش ورود / ثبت‌نام -->
     <div id="authSection" class="card" style="max-width: 460px; margin: 1.5rem auto;">
       <div class="tabs">
-        <button id="loginTab" class="tab-btn active" onclick="switchAuthTab('login')">ورود</button>
-        <button id="regTab" class="tab-btn" onclick="switchAuthTab('register')">ثبت‌نام</button>
+        <button id="loginTab" class="tab-btn active" onclick="switchAuthTab('login')">Sign In</button>
+        <button id="regTab" class="tab-btn" onclick="switchAuthTab('register')">Register</button>
       </div>
       <div id="authAlert" class="alert hidden"></div>
 
       <form id="loginForm" onsubmit="submitLogin(event)">
-        <label>ایمیل</label>
-        <input type="email" id="loginEmail" class="ltr" required placeholder="user@example.com">
-        <label>رمز عبور</label>
-        <input type="password" id="loginPass" class="ltr" required>
-        <button type="submit" id="loginBtn">ورود به چت‌روم</button>
+        <label>Email</label>
+        <input type="email" id="loginEmail" required placeholder="user@example.com">
+        <label>Password</label>
+        <input type="password" id="loginPass" required>
+        <button type="submit" id="loginBtn">Sign In</button>
       </form>
 
       <form id="regForm" class="hidden" onsubmit="submitRegister(event)">
-        <label>ایمیل</label>
-        <input type="email" id="regEmail" class="ltr" required placeholder="user@example.com">
-        <label>رمز عبور جدید (حداقل ۶ کاراکتر)</label>
-        <input type="password" id="regPass" class="ltr" required minlength="6">
-        <label>تکرار رمز عبور</label>
-        <input type="password" id="regConfirm" class="ltr" required minlength="6">
-        <button type="submit" id="regBtn">ثبت‌نام (نیاز به تأیید ادمین)</button>
+        <label>Email</label>
+        <input type="email" id="regEmail" required placeholder="user@example.com">
+        <label>New Password (min 6 characters)</label>
+        <input type="password" id="regPass" required minlength="6">
+        <label>Confirm Password</label>
+        <input type="password" id="regConfirm" required minlength="6">
+        <button type="submit" id="regBtn">Register (Requires Admin Approval)</button>
       </form>
     </div>
 
-    <!-- بخش اصلی چت + مسیر زنده + پنل ادمین -->
     <div id="appSection" class="hidden">
       <div class="grid">
         <div class="card">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.6rem;">
-            <h2 style="margin:0;">چت‌روم عمومی</h2>
-            <div style="display:flex; gap:0.5rem; align-items:center;">
-              <label style="margin:0; display:flex; align-items:center; gap:0.3rem; cursor:pointer;">
-                <input type="checkbox" id="autoSync" checked> همگام‌سازی سبک (۱۵ثانیه / فقط Redis)
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.6rem; flex-wrap:wrap; gap:0.5rem;">
+            <h2 style="margin:0;">Chat Room</h2>
+            <div style="display:flex; gap:0.6rem; align-items:center;">
+              <label style="margin:0; display:flex; align-items:center; gap:0.35rem; cursor:pointer;">
+                <input type="checkbox" id="autoSync" checked> Light Auto-Sync (15s / Redis only)
               </label>
-              <button class="secondary" onclick="refreshChat(true)">بروزرسانی</button>
+              <button class="secondary" onclick="refreshChat(true)">Refresh</button>
             </div>
           </div>
           <div id="chatAlert" class="alert hidden"></div>
           <div id="messagesBox" class="msg-box"></div>
           <form class="send-row" onsubmit="sendMessage(event)">
-            <input type="text" id="msgInput" placeholder="پیام خود را بنویسید..." maxlength="1000" required>
-            <button type="submit" id="sendBtn">ارسال</button>
+            <input type="text" id="msgInput" placeholder="Write a message..." maxlength="1000" required>
+            <button type="submit" id="sendBtn">Send</button>
           </form>
         </div>
 
         <div class="card">
-          <h2>مسیر زنده اجرا (Live Pipeline Trace)</h2>
+          <h2>Live Pipeline Trace</h2>
           <div class="muted" style="margin-bottom:0.65rem;">
-            با هر پیام، دقیقاً می‌بینید داده از کدام سرویس‌ها و با چه زمانی عبور کرد:
+            Shows the exact path and latency of each message across all 4 services in real time:
           </div>
           <div id="liveTraceBox">
-            <div class="muted">هنوز رویدادی ثبت نشده است؛ یک پیام بفرستید تا مسیر زنده نمایش داده شود.</div>
+            <div class="muted">No events recorded yet. Send a message to inspect the live pipeline path.</div>
           </div>
-          <h2 style="margin-top:1rem;">سرویس‌های متصل</h2>
-          <div id="servicesSummary" class="muted ltr" style="font-size:0.78rem;">
+          <h2 style="margin-top:1rem;">Connected Services</h2>
+          <div id="servicesSummary" class="muted mono" style="font-size:0.78rem;">
             {% for label, target in targets %}
               <div>{{ label }}: {{ target }}</div>
             {% endfor %}
@@ -177,28 +175,27 @@
         </div>
       </div>
 
-      <!-- پنل ادمین -->
       <div id="adminSection" class="card hidden">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.75rem;">
-          <h2 style="margin:0;">پنل ادمین — تأیید کاربران و لاگ ممیزی Aiven</h2>
-          <button class="secondary" onclick="loadAdminData()">بروزرسانی لیست ادمین</button>
+          <h2 style="margin:0;">Admin Panel — User Approvals &amp; Aiven Audit Log</h2>
+          <button class="secondary" onclick="loadAdminData()">Refresh Admin Data</button>
         </div>
         <div id="adminAlert" class="alert hidden"></div>
         <div class="grid">
           <div>
-            <h3 style="font-size:0.9rem; margin-top:0;">کاربران (Neon Postgres)</h3>
+            <h3 style="font-size:0.9rem; margin-top:0;">Users (Neon Postgres)</h3>
             <table>
               <thead>
-                <tr><th>ایمیل</th><th>نقش</th><th>وضعیت</th><th>عملیات</th></tr>
+                <tr><th>Email</th><th>Role</th><th>Status</th><th>Actions</th></tr>
               </thead>
               <tbody id="usersTableBody"></tbody>
             </table>
           </div>
           <div>
-            <h3 style="font-size:0.9rem; margin-top:0;">لاگ ممیزی (Aiven Postgres)</h3>
+            <h3 style="font-size:0.9rem; margin-top:0;">Audit Log (Aiven Postgres)</h3>
             <table>
               <thead>
-                <tr><th>رویداد</th><th>کاربر</th><th>جزئیات</th></tr>
+                <tr><th>Event</th><th>Actor</th><th>Detail</th></tr>
               </thead>
               <tbody id="auditTableBody"></tbody>
             </table>
@@ -248,12 +245,12 @@
         });
         const data = await res.json();
         if (!res.ok || !data.ok) {
-          showAlert("authAlert", data.error || "خطا در ورود", false);
+          showAlert("authAlert", data.error || "Sign in failed.", false);
           return;
         }
         enterApp(data.user);
       } catch (err) {
-        showAlert("authAlert", "خطای ارتباط با سرور: " + err, false);
+        showAlert("authAlert", "Connection error: " + err, false);
       } finally {
         btn.disabled = false;
       }
@@ -275,12 +272,12 @@
           }),
         });
         const data = await res.json();
-        showAlert("authAlert", data.message || data.error || "انجام شد", res.ok && data.ok);
+        showAlert("authAlert", data.message || data.error || "Done.", res.ok && data.ok);
         if (res.ok && data.ok) {
           document.getElementById("regForm").reset();
         }
       } catch (err) {
-        showAlert("authAlert", "خطای ارتباط با سرور: " + err, false);
+        showAlert("authAlert", "Connection error: " + err, false);
       } finally {
         btn.disabled = false;
       }
@@ -317,7 +314,7 @@
     function renderMessages(messages) {
       const box = document.getElementById("messagesBox");
       if (!messages || messages.length === 0) {
-        box.innerHTML = '<div class="muted">هنوز پیامی ارسال نشده است.</div>';
+        box.innerHTML = '<div class="muted">No messages yet.</div>';
         return;
       }
       box.innerHTML = "";
@@ -327,10 +324,10 @@
         const meta = document.createElement("div");
         meta.className = "msg-meta";
         const senderSpan = document.createElement("span");
-        senderSpan.className = "ltr";
+        senderSpan.className = "mono";
         senderSpan.textContent = m.sender + " (#" + m.seq + ")";
         const tsSpan = document.createElement("span");
-        tsSpan.className = "ltr";
+        tsSpan.className = "mono";
         tsSpan.textContent = m.ts;
         meta.appendChild(senderSpan);
         meta.appendChild(tsSpan);
@@ -351,16 +348,23 @@
       const head = document.createElement("div");
       head.className = "muted";
       head.style.marginBottom = "0.5rem";
-      head.textContent = "آخرین عملیات: " + trace.action + " توسط " + trace.actor;
+      head.textContent = "Latest action: " + trace.action + " by " + trace.actor;
       box.appendChild(head);
 
       for (const s of trace.steps) {
         const row = document.createElement("div");
         row.className = "step-card";
         const left = document.createElement("div");
-        left.innerHTML = `<strong>${s.step}. ${s.service}</strong> <span class="muted ltr">(${s.detail})</span>`;
+        const title = document.createElement("strong");
+        title.textContent = `${s.step}. ${s.service} `;
+        const detail = document.createElement("span");
+        detail.className = "muted mono";
+        detail.textContent = `(${s.detail})`;
+        left.appendChild(title);
+        left.appendChild(detail);
+
         const right = document.createElement("span");
-        right.className = "badge ok ltr";
+        right.className = "badge ok mono";
         right.textContent = s.ms + " ms";
         row.appendChild(left);
         row.appendChild(right);
@@ -381,7 +385,7 @@
           renderTrace(data.traces[0]);
         }
       } catch (err) {
-        showAlert("chatAlert", "خطا در دریافت پیام‌ها: " + err, false);
+        showAlert("chatAlert", "Failed to load messages: " + err, false);
       }
     }
 
@@ -401,14 +405,14 @@
         });
         const data = await res.json();
         if (!res.ok || !data.ok) {
-          showAlert("chatAlert", data.error || "خطا در ارسال پیام", false);
+          showAlert("chatAlert", data.error || "Failed to send message.", false);
           return;
         }
         input.value = "";
         if (data.trace) renderTrace(data.trace);
         await refreshChat(true);
       } catch (err) {
-        showAlert("chatAlert", "خطا در ارسال پیام: " + err, false);
+        showAlert("chatAlert", "Failed to send message: " + err, false);
       } finally {
         btn.disabled = false;
       }
@@ -429,7 +433,7 @@
           for (const u of uData.users) {
             const tr = document.createElement("tr");
             const tdEmail = document.createElement("td");
-            tdEmail.className = "ltr";
+            tdEmail.className = "mono";
             tdEmail.textContent = u.email;
             const tdRole = document.createElement("td");
             tdRole.textContent = u.role;
@@ -440,17 +444,17 @@
             tdStatus.appendChild(badge);
             const tdAct = document.createElement("td");
             if (u.role === "admin") {
-              tdAct.innerHTML = '<span class="muted">ادمین اصلی</span>';
+              tdAct.innerHTML = '<span class="muted">Primary Admin</span>';
             } else {
               const btnOk = document.createElement("button");
               btnOk.className = "ok";
-              btnOk.style.cssText = "padding:0.2rem 0.5rem;font-size:0.78rem;margin-left:0.25rem;";
-              btnOk.textContent = "تأیید";
+              btnOk.style.cssText = "padding:0.2rem 0.5rem;font-size:0.78rem;margin-right:0.25rem;";
+              btnOk.textContent = "Approve";
               btnOk.onclick = () => updateUser(u.id, "approved");
               const btnNo = document.createElement("button");
               btnNo.className = "danger";
               btnNo.style.cssText = "padding:0.2rem 0.5rem;font-size:0.78rem;";
-              btnNo.textContent = "رد";
+              btnNo.textContent = "Reject";
               btnNo.onclick = () => updateUser(u.id, "rejected");
               tdAct.appendChild(btnOk);
               tdAct.appendChild(btnNo);
@@ -466,7 +470,7 @@
             const tr = document.createElement("tr");
             for (const val of [a.event_type, a.actor_email, a.summary]) {
               const td = document.createElement("td");
-              td.className = "ltr";
+              td.className = "mono";
               td.textContent = val;
               tr.appendChild(td);
             }
@@ -474,7 +478,7 @@
           }
         }
       } catch (err) {
-        showAlert("adminAlert", "خطا در دریافت اطلاعات ادمین: " + err, false);
+        showAlert("adminAlert", "Failed to load admin data: " + err, false);
       }
     }
 
