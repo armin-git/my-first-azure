@@ -1,85 +1,67 @@
-"""Minimal Flask web app for Azure App Service (Free F1) to trigger and view 4-service cycles."""
+"""Flask web application for the 4-service cooperative chat room on Azure App Service."""
 
 from __future__ import annotations
 
 import os
-from dataclasses import asdict
+from functools import wraps
 from pathlib import Path
+from typing import Any, Callable
 
-from flask import Flask, jsonify, render_template_string
+from flask import Flask, jsonify, render_template, request, session
 
+from chat_store import (
+    authenticate_user,
+    get_audit_logs,
+    get_chat_snapshot,
+    list_users,
+    register_user,
+    send_chat_message,
+    set_user_status,
+)
 from config import StackSettings, load_dotenv, mask_url
-from services import build_redis_client, run_cooperative_cycle
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
 app = Flask(__name__)
 
-_HTML_TEMPLATE = """<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Cloud Stack Cooperative Monitor</title>
-  <style>
-    body { font-family: system-ui, sans-serif; max-width: 780px; margin: 2rem auto; padding: 0 1rem; background: #0f172a; color: #e2e8f0; }
-    .card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 1.25rem; margin-bottom: 1rem; }
-    h1 { font-size: 1.35rem; margin-top: 0; }
-    code { background: #0f172a; padding: 0.15rem 0.4rem; border-radius: 4px; color: #38bdf8; }
-    button { background: #2563eb; color: #fff; border: 0; padding: 0.65rem 1.1rem; border-radius: 8px; font-size: 0.95rem; cursor: pointer; }
-    button:disabled { opacity: 0.6; cursor: wait; }
-    pre { background: #0f172a; padding: 1rem; border-radius: 8px; overflow-x: auto; font-size: 0.85rem; }
-    .ok { color: #4ade80; }
-    .err { color: #f87171; }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <h1>Cloud Stack Cooperative Monitor (Azure F1)</h1>
-    <p>Each click runs <strong>one</strong> lightweight cycle: <code>Redis -&gt; RabbitMQ -&gt; Neon -&gt; Aiven -&gt; Redis</code>.</p>
-    <ul>
-      {% for label, target in targets %}
-      <li><strong>{{ label }}:</strong> <code>{{ target }}</code></li>
-      {% endfor %}
-    </ul>
-    {% if config_error %}
-      <p class="err">Configuration error: {{ config_error }}</p>
-    {% else %}
-      <button id="runBtn" onclick="runCycle()">Run 1 Lightweight Cycle</button>
-    {% endif %}
-  </div>
-  <div class="card">
-    <strong>Last Result</strong>
-    <pre id="out">Click "Run 1 Lightweight Cycle" to test live cooperation across all 4 services.</pre>
-  </div>
-  <script>
-    async function runCycle() {
-      const btn = document.getElementById("runBtn");
-      const out = document.getElementById("out");
-      btn.disabled = true;
-      out.textContent = "Running 1 cooperative cycle...";
-      try {
-        const res = await fetch("/api/run", { method: "POST" });
-        const data = await res.json();
-        out.textContent = JSON.stringify(data, null, 2);
-      } catch (e) {
-        out.textContent = "Request failed: " + e;
-      } finally {
-        btn.disabled = false;
-      }
-    }
-  </script>
-</body>
-</html>
-"""
-
 
 def _load_settings_safe() -> tuple[StackSettings | None, str | None]:
-    """Load StackSettings without crashing app startup if Azure env vars are not set yet."""
+    """Load StackSettings and configure Flask session secret without crashing startup."""
     try:
-        return StackSettings.from_env(), None
+        settings = StackSettings.from_env()
+        if not app.secret_key:
+            app.secret_key = settings.secret_key
+        return settings, None
     except ValueError as exc:
         return None, str(exc)
+
+
+_initial_settings, _ = _load_settings_safe()
+if _initial_settings is not None:
+    app.secret_key = _initial_settings.secret_key
+
+
+def _require_auth(admin_only: bool = False) -> Callable[..., Any]:
+    """Protect API endpoints with session authentication and optional admin role check."""
+    def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
+        @wraps(fn)
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            user = session.get("user")
+            if not user:
+                return jsonify({"ok": False, "error": "ابتدا وارد حساب کاربری شوید."}), 401
+            if admin_only and user.get("role") != "admin":
+                return jsonify({"ok": False, "error": "دسترسی فقط برای ادمین مجاز است."}), 403
+            return fn(*args, **kwargs)
+        return wrapper
+    return decorator
+
+
+@app.errorhandler(Exception)
+def handle_api_exception(exc: Exception) -> Any:
+    """Return consistent JSON error payloads for /api/* routes."""
+    if request.path.startswith("/api/"):
+        return jsonify({"ok": False, "error": f"{type(exc).__name__}: {exc}"}), 502
+    raise exc
 
 
 @app.get("/health")
@@ -90,7 +72,7 @@ def health() -> tuple[dict[str, str], int]:
 
 @app.get("/")
 def index() -> tuple[str, int]:
-    """Render minimal status page with masked endpoints and a manual trigger button."""
+    """Render the chat room, live pipeline inspector, and admin panel."""
     settings, config_error = _load_settings_safe()
     targets: list[tuple[str, str]] = []
     if settings is not None:
@@ -100,31 +82,139 @@ def index() -> tuple[str, int]:
             ("Neon Postgres", mask_url(settings.neon_url)),
             ("Aiven Postgres", mask_url(settings.aiven_url)),
         ]
-    return render_template_string(_HTML_TEMPLATE, targets=targets, config_error=config_error), 200
+    return render_template("index.html", targets=targets, config_error=config_error), 200
 
 
-@app.route("/api/run", methods=["GET", "POST"])
-def api_run() -> tuple[object, int]:
-    """Execute one cooperative 4-service cycle on demand and return JSON metrics."""
+@app.get("/api/me")
+def api_me() -> tuple[object, int]:
+    """Return the current authenticated user from the session cookie."""
+    user = session.get("user")
+    return jsonify({"authenticated": bool(user), "user": user}), 200
+
+
+@app.post("/api/register")
+def api_register() -> tuple[object, int]:
+    """Register a pending user with email, password, and confirm_password."""
     settings, config_error = _load_settings_safe()
     if settings is None:
         return jsonify({"ok": False, "error": config_error}), 500
 
-    redis_client = build_redis_client(settings.redis_url)
+    data = request.get_json(silent=True) or {}
+    ok, message, trace = register_user(
+        settings,
+        email=str(data.get("email", "")),
+        password=str(data.get("password", "")),
+        confirm_password=str(data.get("confirm_password", "")),
+    )
+    status_code = 201 if ok else 400
+    return jsonify({"ok": ok, "message": message, "error": None if ok else message, "trace": trace}), status_code
+
+
+@app.post("/api/login")
+def api_login() -> tuple[object, int]:
+    """Authenticate an approved user or admin and establish a session."""
+    settings, config_error = _load_settings_safe()
+    if settings is None:
+        return jsonify({"ok": False, "error": config_error}), 500
+
+    data = request.get_json(silent=True) or {}
+    ok, message, user = authenticate_user(
+        settings,
+        email=str(data.get("email", "")),
+        password=str(data.get("password", "")),
+    )
+    if not ok or user is None:
+        return jsonify({"ok": False, "error": message}), 401
+
+    session["user"] = user
+    return jsonify({"ok": True, "message": message, "user": user}), 200
+
+
+@app.post("/api/logout")
+def api_logout() -> tuple[object, int]:
+    """Clear the current user session."""
+    session.pop("user", None)
+    return jsonify({"ok": True}), 200
+
+
+@app.get("/api/messages")
+@_require_auth()
+def api_get_messages() -> tuple[object, int]:
+    """Fetch recent chat messages and live traces (Redis-cached for zero DB load)."""
+    settings, config_error = _load_settings_safe()
+    if settings is None:
+        return jsonify({"ok": False, "error": config_error}), 500
+
+    client_version = request.args.get("version")
     try:
-        result = run_cooperative_cycle(
-            redis_client=redis_client,
-            rabbitmq_url=settings.rabbitmq_url,
-            neon_url=settings.neon_url,
-            aiven_url=settings.aiven_url,
-            prefix=settings.prefix,
-            ttl_seconds=settings.ttl_seconds,
-        )
-        return jsonify({"ok": True, "cycle": asdict(result)}), 200
-    except Exception as exc:  # noqa: BLE001 - surface clear error JSON for debugging
+        snapshot = get_chat_snapshot(settings, client_version=client_version)
+        return jsonify({"ok": True, **snapshot}), 200
+    except Exception as exc:  # noqa: BLE001
         return jsonify({"ok": False, "error": f"{type(exc).__name__}: {exc}"}), 502
-    finally:
-        redis_client.close()
+
+
+@app.post("/api/messages")
+@_require_auth()
+def api_send_message() -> tuple[object, int]:
+    """Send a message through Redis -> RabbitMQ -> Neon -> Aiven -> Redis and return live trace."""
+    settings, config_error = _load_settings_safe()
+    if settings is None:
+        return jsonify({"ok": False, "error": config_error}), 500
+
+    user = session["user"]
+    data = request.get_json(silent=True) or {}
+    try:
+        ok, message, payload = send_chat_message(
+            settings,
+            sender_email=user["email"],
+            body=str(data.get("body", "")),
+        )
+        if not ok or payload is None:
+            return jsonify({"ok": False, "error": message}), 400
+        return jsonify({"ok": True, "message": message, **payload}), 201
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"ok": False, "error": f"{type(exc).__name__}: {exc}"}), 502
+
+
+@app.get("/api/admin/users")
+@_require_auth(admin_only=True)
+def api_admin_users() -> tuple[object, int]:
+    """List all registered users so the admin can approve or reject pending accounts."""
+    settings, config_error = _load_settings_safe()
+    if settings is None:
+        return jsonify({"ok": False, "error": config_error}), 500
+    return jsonify({"ok": True, "users": list_users(settings)}), 200
+
+
+@app.post("/api/admin/users/<int:user_id>/status")
+@_require_auth(admin_only=True)
+def api_admin_user_status(user_id: int) -> tuple[object, int]:
+    """Approve or reject a pending user account."""
+    settings, config_error = _load_settings_safe()
+    if settings is None:
+        return jsonify({"ok": False, "error": config_error}), 500
+
+    user = session["user"]
+    data = request.get_json(silent=True) or {}
+    ok, message, trace = set_user_status(
+        settings,
+        admin_email=user["email"],
+        user_id=user_id,
+        new_status=str(data.get("status", "")),
+    )
+    return jsonify({"ok": ok, "message": message, "error": None if ok else message, "trace": trace}), (
+        200 if ok else 400
+    )
+
+
+@app.get("/api/admin/audit")
+@_require_auth(admin_only=True)
+def api_admin_audit() -> tuple[object, int]:
+    """Return latest audit log entries from Aiven Postgres."""
+    settings, config_error = _load_settings_safe()
+    if settings is None:
+        return jsonify({"ok": False, "error": config_error}), 500
+    return jsonify({"ok": True, "logs": get_audit_logs(settings)}), 200
 
 
 if __name__ == "__main__":

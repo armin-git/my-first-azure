@@ -1,7 +1,8 @@
-"""Configuration loading and URL helpers for the cooperative Cloud Stack pipeline."""
+"""Configuration loading and URL helpers for the Cloud Stack app and CLI."""
 
 from __future__ import annotations
 
+import hashlib
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,7 +38,7 @@ def normalize_redis_url(raw_url: str, force_tls: bool | None) -> str:
 
 
 def mask_url(raw_url: str) -> str:
-    """Return a credential-safe display string (scheme://host:port/path) for terminal output."""
+    """Return a credential-safe display string (scheme://host:port/path) for UI/terminal."""
     parsed = urlparse(raw_url.strip())
     host = parsed.hostname or "unknown"
     port = f":{parsed.port}" if parsed.port else ""
@@ -47,7 +48,7 @@ def mask_url(raw_url: str) -> str:
 
 @dataclass(frozen=True)
 class StackSettings:
-    """Runtime settings for the 4-service Cloud Stack pipeline."""
+    """Runtime settings for the 4-service Cloud Stack."""
 
     redis_url: str
     rabbitmq_url: str
@@ -56,6 +57,9 @@ class StackSettings:
     interval_seconds: int
     ttl_seconds: int
     prefix: str
+    admin_email: str
+    admin_password: str
+    secret_key: str
 
     @classmethod
     def from_env(
@@ -80,12 +84,20 @@ class StackSettings:
         ttl = ttl_override if ttl_override is not None else 3600
         prefix = prefix_override or os.environ.get("KEY_PREFIX", "cloudstack")
 
+        redis_url = normalize_redis_url(os.environ["REDIS_URL"], force_redis_tls)
+        secret_key = os.environ.get("FLASK_SECRET_KEY", "").strip() or hashlib.sha256(
+            f"{redis_url}:cloudstack-session".encode("utf-8")
+        ).hexdigest()
+
         return cls(
-            redis_url=normalize_redis_url(os.environ["REDIS_URL"], force_redis_tls),
+            redis_url=redis_url,
             rabbitmq_url=os.environ["RABBITMQ_URL"].strip(),
             neon_url=os.environ["NEON_DATABASE_URL"].strip(),
             aiven_url=os.environ["AIVEN_DATABASE_URL"].strip(),
             interval_seconds=max(5, interval),
             ttl_seconds=max(60, ttl),
             prefix=prefix,
+            admin_email=os.environ.get("ADMIN_EMAIL", "admin@cloudstack.local").strip().lower(),
+            admin_password=os.environ.get("ADMIN_PASSWORD", "Admin@123456"),
+            secret_key=secret_key,
         )
